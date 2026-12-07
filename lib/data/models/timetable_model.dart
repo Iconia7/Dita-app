@@ -1,3 +1,20 @@
+import 'package:intl/intl.dart';
+
+String _formatHHmm(DateTime dt) =>
+    '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+
+String? _normalizeHHmm(String? raw) {
+  if (raw == null) return null;
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+  final parts = trimmed.split(':');
+  if (parts.length < 2) return null;
+  final h = int.tryParse(parts[0]);
+  final m = int.tryParse(parts[1]);
+  if (h == null || m == null || h < 0 || h > 23 || m < 0 || m > 59) return null;
+  return '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}';
+}
+
 /// Timetable entry data model
 /// Represents a single class or exam entry in a timetable
 class TimetableModel {
@@ -33,6 +50,35 @@ class TimetableModel {
 
   /// Create TimetableModel from JSON (API response)
   factory TimetableModel.fromJson(Map<String, dynamic> json) {
+    final parsedExamDate = json['exam_date'] != null
+        ? DateTime.tryParse(json['exam_date'].toString())
+        : json['date'] != null
+            ? DateTime.tryParse(json['date'].toString())
+            : null;
+    final localExamDate = parsedExamDate?.toLocal();
+
+    final explicitStart = _normalizeHHmm(json['start_time'] as String?);
+    final startTime = explicitStart ?? (localExamDate != null ? _formatHHmm(localExamDate) : '08:00');
+
+    final explicitEnd = _normalizeHHmm(json['end_time'] as String?);
+    String endTime;
+    if (explicitEnd != null) {
+      endTime = explicitEnd;
+    } else if (localExamDate != null) {
+      final rawDuration = json['duration_hours'];
+      final hours = rawDuration is num
+          ? rawDuration.toDouble()
+          : (rawDuration != null ? double.tryParse(rawDuration.toString()) : null);
+      if (hours != null && hours > 0 && hours <= 12) {
+        final computedEnd = localExamDate.add(Duration(minutes: (hours * 60).round()));
+        endTime = _formatHHmm(computedEnd);
+      } else {
+        endTime = '';
+      }
+    } else {
+      endTime = '10:00';
+    }
+
     return TimetableModel(
       id: json['id'] as int? ?? 0,
       type: json['type'] as String? ?? 'class',
@@ -41,13 +87,9 @@ class TimetableModel {
       lecturer: json['lecturer'] as String?,
       venue: json['venue'] as String? ?? json['room'] as String?,
       dayOfWeek: json['day_of_week'] as String? ?? json['day'] as String? ?? 'Monday',
-      startTime: json['start_time'] as String? ?? '08:00',
-      endTime: json['end_time'] as String? ?? '10:00',
-      examDate: json['exam_date'] != null
-          ? DateTime.tryParse(json['exam_date'] as String)
-          : json['date'] != null
-              ? DateTime.tryParse(json['date'] as String)
-              : null,
+      startTime: startTime,
+      endTime: endTime,
+      examDate: parsedExamDate,
       description: json['description'] as String?,
       semester: json['semester'] as String?,
       createdAt: json['created_at'] != null
@@ -130,6 +172,48 @@ class TimetableModel {
 
   /// Get formatted time range
   String get timeRange => '$startTime - $endTime';
+
+  /// Resolve the local exam end [DateTime] from [examDate] and [endTime].
+  /// Returns `null` when [examDate] or [endTime] is missing/invalid (or looks
+  /// like a stale pre-fix default end time earlier than an afternoon start).
+  DateTime? get resolvedExamEnd {
+    if (examDate == null) return null;
+    final normalized = _normalizeHHmm(endTime);
+    if (normalized == null) return null;
+    final parts = normalized.split(':');
+    final localStart = examDate!.toLocal();
+    var candidate = DateTime(
+      localStart.year,
+      localStart.month,
+      localStart.day,
+      int.parse(parts[0]),
+      int.parse(parts[1]),
+    );
+    if (!candidate.isAfter(localStart)) {
+      final rolled = candidate.add(const Duration(days: 1));
+      if (rolled.difference(localStart) <= const Duration(hours: 8)) {
+        candidate = rolled;
+      } else {
+        return null;
+      }
+    }
+    return candidate;
+  }
+
+  /// Compact localized exam time string (e.g. `8:30 – 11:30 AM` or `11:00 AM – 1:00 PM`).
+  String get formattedExamTimeRange {
+    if (examDate == null) return '';
+    final localStart = examDate!.toLocal();
+    final localEnd = resolvedExamEnd;
+    if (localEnd == null) {
+      return DateFormat('h:mm a').format(localStart);
+    }
+    final samePeriod = (localStart.hour < 12) == (localEnd.hour < 12);
+    if (samePeriod) {
+      return '${DateFormat('h:mm').format(localStart)} – ${DateFormat('h:mm a').format(localEnd)}';
+    }
+    return '${DateFormat('h:mm a').format(localStart)} – ${DateFormat('h:mm a').format(localEnd)}';
+  }
 
   /// Get day number (0 = Monday, 6 = Sunday)
   int get dayNumber {

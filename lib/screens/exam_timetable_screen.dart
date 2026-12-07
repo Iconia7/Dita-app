@@ -70,20 +70,8 @@ class _ExamTimetableScreenState extends ConsumerState<ExamTimetableScreen> {
   void _addExamToCalendar(TimetableModel exam) {
     if (exam.examDate == null) return;
 
-    final start = exam.examDate!;
-
-    // Derive end time from model's startTime/endTime HH:mm strings
-    DateTime end;
-    try {
-      final endParts = exam.endTime.split(':');
-      final startParts = exam.startTime.split(':');
-      final startMinutes = int.parse(startParts[0]) * 60 + int.parse(startParts[1]);
-      final endMinutes = int.parse(endParts[0]) * 60 + int.parse(endParts[1]);
-      final durationMinutes = endMinutes > startMinutes ? endMinutes - startMinutes : 120;
-      end = start.add(Duration(minutes: durationMinutes));
-    } catch (_) {
-      end = start.add(const Duration(hours: 2)); // safe fallback
-    }
+    final start = exam.examDate!.toLocal();
+    final end = exam.resolvedExamEnd ?? start.add(const Duration(hours: 2));
 
     final code = exam.code ?? exam.title;
 
@@ -375,7 +363,7 @@ class _ExamTimetableScreenState extends ConsumerState<ExamTimetableScreen> {
                       final exam = exams[index];
                       if (exam.examDate == null) return const SizedBox.shrink();
 
-                      final date = exam.examDate!;
+                      final date = exam.examDate!.toLocal();
                       final status = _getDaysRemaining(date);
                       final baseColor = isDark ? _accentGold : primaryColor;
                       final statusColor = _getStatusColor(status, baseColor);
@@ -388,18 +376,34 @@ class _ExamTimetableScreenState extends ConsumerState<ExamTimetableScreen> {
                           children: [
                             // 1. DATE COLUMN
                             SizedBox(
-                              width: 50,
+                              width: 52,
                               child: Column(
                                 children: [
                                   Text(
-                                    DateFormat('MMM').format(date).toUpperCase(),
+                                    DateFormat('EEE').format(date).toUpperCase(),
                                     style: TextStyle(
-                                        fontSize: 12, fontWeight: FontWeight.bold, color: subTextColor),
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.4,
+                                      color: isDark ? _accentGold : primaryColor,
+                                    ),
                                   ),
                                   Text(
                                     DateFormat('dd').format(date),
                                     style: TextStyle(
-                                        fontSize: 18, fontWeight: FontWeight.bold, color: textColor),
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.w800,
+                                      height: 1.15,
+                                      color: textColor,
+                                    ),
+                                  ),
+                                  Text(
+                                    DateFormat('MMM').format(date).toUpperCase(),
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                      color: subTextColor,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -523,28 +527,40 @@ class _ExamTimetableScreenState extends ConsumerState<ExamTimetableScreen> {
                                         const SizedBox(height: 8),
 
                                         // DETAILS ROW
-                                        Row(
+                                        Wrap(
+                                          spacing: 12,
+                                          runSpacing: 6,
+                                          crossAxisAlignment: WrapCrossAlignment.center,
                                           children: [
-                                            Icon(Icons.access_time, size: 14, color: subTextColor),
-                                            const SizedBox(width: 4),
-                                            Text(
-                                              DateFormat('h:mm a').format(date.toLocal()),
-                                              style: TextStyle(fontSize: 13, color: subTextColor),
+                                            Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(Icons.access_time, size: 14, color: subTextColor),
+                                                const SizedBox(width: 4),
+                                                Text(
+                                                  exam.formattedExamTimeRange,
+                                                  style: TextStyle(fontSize: 13, color: subTextColor),
+                                                ),
+                                              ],
                                             ),
-                                            const SizedBox(width: 12),
-                                            Icon(Icons.location_on,
-                                                size: 14, color: _accentGold),
-                                            const SizedBox(width: 4),
-                                            Flexible(
-                                              child: Text(
-                                                exam.venue ?? 'N/A',
-                                                style: TextStyle(
-                                                    fontSize: 13,
-                                                    color: subTextColor,
-                                                    fontWeight: FontWeight.w500),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
+                                            Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(Icons.location_on, size: 14, color: _accentGold),
+                                                const SizedBox(width: 4),
+                                                Flexible(
+                                                  child: Text(
+                                                    exam.venue ?? 'N/A',
+                                                    style: TextStyle(
+                                                      fontSize: 13,
+                                                      color: subTextColor,
+                                                      fontWeight: FontWeight.w500,
+                                                    ),
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                  ),
+                                                ),
+                                              ],
                                             ),
                                           ],
                                         ),
