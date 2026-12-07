@@ -16,10 +16,28 @@ class StudyGroupChatScreen extends ConsumerStatefulWidget {
   ConsumerState<StudyGroupChatScreen> createState() => _StudyGroupChatScreenState();
 }
 
-class _StudyGroupChatScreenState extends ConsumerState<StudyGroupChatScreen> {
+class _StudyGroupChatScreenState extends ConsumerState<StudyGroupChatScreen> with WidgetsBindingObserver {
   final TextEditingController _messageController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   bool _isSending = false; // Guard  for duplicate messages
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        ref.read(chatMessagesProvider(widget.group.id).notifier).ensureConnected();
+      }
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      ref.read(chatMessagesProvider(widget.group.id).notifier).ensureConnected();
+    }
+  }
 
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -35,6 +53,7 @@ class _StudyGroupChatScreenState extends ConsumerState<StudyGroupChatScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _messageController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -240,7 +259,11 @@ class _StudyGroupChatScreenState extends ConsumerState<StudyGroupChatScreen> {
               style: TextStyle(color: isDark ? Colors.white : Colors.black),
               enabled: isConnected,
               decoration: InputDecoration(
-                hintText: isConnected ? "Type a message..." : "Connecting...",
+                hintText: isConnected
+                    ? "Type a message..."
+                    : connectionStatus == ConnectionStatus.connecting
+                        ? "Connecting..."
+                        : "Disconnected — tap Retry",
                 hintStyle: TextStyle(color: isDark ? Colors.white38 : Colors.grey),
                 filled: true,
                 fillColor: inputFillColor,
