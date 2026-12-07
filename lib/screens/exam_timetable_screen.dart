@@ -7,6 +7,7 @@ import 'package:dita_app/widgets/skeleton_loader.dart';
 import 'package:dita_app/widgets/empty_state_widget.dart';
 import 'package:dita_app/providers/timetable_provider.dart';
 import 'package:dita_app/data/models/timetable_model.dart';
+import 'package:dita_app/data/repositories/timetable_repository.dart';
 import 'package:dita_app/providers/network_provider.dart';
 import '../services/notification.dart';
 import '../providers/ai_provider.dart';
@@ -26,6 +27,15 @@ class _ExamTimetableScreenState extends ConsumerState<ExamTimetableScreen> {
 
   final TextEditingController _codeController = TextEditingController();
 
+  List<String> _extractClassCodes(List<TimetableModel> items) {
+    return items
+        .where((i) => i.isClass)
+        .map((i) => normalizeExamCode(i.code ?? i.title))
+        .where((c) => c.length >= 3)
+        .toSet()
+        .toList();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -37,18 +47,9 @@ class _ExamTimetableScreenState extends ConsumerState<ExamTimetableScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (ref.read(examsProvider) is AsyncLoading) {
         ref.read(timetableProvider).whenData((items) {
-          final codes = items
-              .where((i) => i.isClass)
-              .map((i) {
-                final raw = i.code ?? i.title;
-                return raw.replaceAll(RegExp(r'[^A-Z0-9]'), '').toUpperCase();
-              })
-              .where((c) => c.isNotEmpty && c.length >= 3)
-              .toSet()
-              .toList();
+          final codes = _extractClassCodes(items);
 
           if (codes.isNotEmpty) {
-            print('🔍 DEBUG: Searching exams for codes: $codes');
             ref.read(examsProvider.notifier).fetchExams(codes);
           }
         });
@@ -207,21 +208,10 @@ class _ExamTimetableScreenState extends ConsumerState<ExamTimetableScreen> {
     // Listen to timetable changes and fetch exams when it changes
     ref.listen<AsyncValue<List<TimetableModel>>>(timetableProvider, (previous, next) {
       next.whenData((items) {
-        final codes = items
-            .where((i) => i.isClass)
-            .map((i) {
-              final raw = i.code ?? i.title;
-              return raw.replaceAll(RegExp(r'[^A-Z0-9]'), '').toUpperCase();
-            })
-            .where((c) => c.isNotEmpty && c.length >= 3)
-            .toSet()
-            .toList();
+        final codes = _extractClassCodes(items);
 
         if (codes.isNotEmpty) {
-          print('🔍 DEBUG: Listener searching exams for codes: $codes');
           ref.read(examsProvider.notifier).fetchExams(codes);
-        } else {
-          print('⚠️ DEBUG: No valid course codes found in timetable');
         }
       });
     });
@@ -290,16 +280,13 @@ class _ExamTimetableScreenState extends ConsumerState<ExamTimetableScreen> {
               actions: [
                 IconButton(
                   icon: const Icon(Icons.refresh, color: Colors.white),
-                  onPressed: () {
-                    ref.refresh(timetableProvider);
+                  onPressed: () async {
+                    await ref.read(timetableProvider.notifier).refresh();
                     final items = ref.read(timetableProvider).value ?? [];
-                    final codes = items
-                        .where((i) => i.isClass)
-                        .map((i) => i.code ?? '')
-                        .where((c) => c.isNotEmpty)
-                        .toSet()
-                        .toList();
-                    ref.read(examsProvider.notifier).fetchExams(codes);
+                    final codes = _extractClassCodes(items);
+                    if (codes.isNotEmpty) {
+                      ref.read(examsProvider.notifier).fetchExams(codes);
+                    }
                   },
                 ),
               ],
@@ -373,11 +360,13 @@ class _ExamTimetableScreenState extends ConsumerState<ExamTimetableScreen> {
 
                   // Apply search filter
                   if (_codeController.text.isNotEmpty) {
-                    final query = _codeController.text.toUpperCase();
+                    final rawQuery = _codeController.text;
+                    final upperQuery = rawQuery.toUpperCase();
                     exams = exams
                         .where((e) =>
-                            (e.code?.toUpperCase().contains(query) ?? false) ||
-                            (e.title.toUpperCase().contains(query)))
+                            matchesExamCode(e, rawQuery) ||
+                            (e.code?.toUpperCase().contains(upperQuery) ?? false) ||
+                            e.title.toUpperCase().contains(upperQuery))
                         .toList();
                   }
 
@@ -390,9 +379,8 @@ class _ExamTimetableScreenState extends ConsumerState<ExamTimetableScreen> {
                           : "No exams match your search for '${_codeController.text}'.",
                       actionLabel: 'Search',
                       onActionPressed: () {
-                        if (_codeController.text.isNotEmpty) {
-                          final cleanCode =
-                              _codeController.text.trim().replaceAll(' ', '').toUpperCase();
+                        final cleanCode = normalizeExamCode(_codeController.text);
+                        if (cleanCode.isNotEmpty) {
                           ref.read(examsProvider.notifier).fetchExams([cleanCode]);
                         }
                       },

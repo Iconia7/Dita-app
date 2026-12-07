@@ -8,6 +8,40 @@ import '../datasources/remote/timetable_remote_datasource.dart';
 import '../models/portal_sync_result.dart';
 import '../models/timetable_model.dart';
 
+final RegExp _nonAlnumRe = RegExp(r'[^A-Z0-9]');
+final RegExp _codeWithSuffixRe = RegExp(r'^([A-Z]{2,4}\d{3,4})([A-Z]+)$');
+
+/// Normalize a unit/course code by stripping spaces, hyphens, and punctuation.
+String normalizeExamCode(String raw) => raw.toUpperCase().replaceAll(_nonAlnumRe, '');
+
+/// Matches a cached exam against a requested unit code (mirrors backend logic):
+/// - Direct prefix match (`NUR320` -> `NUR320R`, `ACS401` -> `ACS401A`)
+/// - Exact ancestor match when query carries section/track letters (`NUR229RA` -> `NUR229R` / `NUR229`)
+/// - Nursing track variant (`NUR320A` -> `NUR320R`, `NUP225A` -> `NUP225U`)
+/// - Never widens sibling sections (`ACS413A` will NOT match `ACS413B`).
+bool matchesExamCode(TimetableModel exam, String rawQuery) {
+  final check = normalizeExamCode(rawQuery);
+  if (check.isEmpty) return false;
+
+  final cleanCode = exam.code != null ? normalizeExamCode(exam.code!) : '';
+  if (cleanCode.isNotEmpty) {
+    if (cleanCode.startsWith(check)) return true;
+
+    final suffixMatch = _codeWithSuffixRe.firstMatch(check);
+    if (suffixMatch != null) {
+      final base = suffixMatch.group(1)!;
+      if (cleanCode.length >= base.length && check.startsWith(cleanCode)) {
+        return true;
+      }
+      if (base.startsWith('NUR') && cleanCode == '${base}R') return true;
+      if (base.startsWith('NUP') && cleanCode == '${base}U') return true;
+    }
+  }
+
+  final cleanTitle = normalizeExamCode(exam.title);
+  return cleanTitle.contains(check);
+}
+
 /// Repository for Timetable features
 class TimetableRepository {
   final TimetableRemoteDataSource remoteDataSource;
@@ -146,21 +180,8 @@ class TimetableRepository {
         final merged = mergedMap.values.toList();
         await localDataSource.cacheExams(merged);
 
-        // Return filtered to the requested codes
-        if (codes.isNotEmpty) {
-          final filtered = merged.where((e) {
-            final cleanCode = e.code?.replaceAll(' ', '').toUpperCase() ?? '';
-            final cleanTitle = e.title.replaceAll(' ', '').toUpperCase();
-            return codes.any((c) {
-              // Standardize: Remove spaces, dashes, etc.
-              final check = c.replaceAll(RegExp(r'[^A-Z0-9]'), '').toUpperCase();
-              // Bidirectional check: handles NUR-120R vs NUR120 and ACS 441 A vs ACS441
-              return cleanCode.contains(check) || check.contains(cleanCode) || cleanTitle.contains(check);
-            });
-          }).toList();
-          return Either.right(filtered);
-        }
-        return Either.right(merged);
+        // Backend already applied most-specific-first matching for requested codes
+        return Either.right(codes.isNotEmpty ? remoteItems : merged);
       } catch (e) {
         AppLogger.error('Remote exam fetch failed, falling back to cache', error: e);
         // Fall through to return cache below
@@ -170,14 +191,9 @@ class TimetableRepository {
     // 3. Offline (or remote failed) — return whatever we have in cache
     if (cachedExams.isNotEmpty) {
       if (codes.isNotEmpty) {
-        final filtered = cachedExams.where((e) {
-          final cleanCode = e.code?.replaceAll(' ', '').toUpperCase() ?? '';
-          final cleanTitle = e.title.replaceAll(' ', '').toUpperCase();
-          return codes.any((c) {
-            final check = c.replaceAll(RegExp(r'[^A-Z0-9]'), '').toUpperCase();
-            return cleanCode.contains(check) || check.contains(cleanCode) || cleanTitle.contains(check);
-          });
-        }).toList();
+        final filtered = cachedExams
+            .where((e) => codes.any((c) => matchesExamCode(e, c)))
+            .toList();
         // Return filtered if we matched something, otherwise return full cache
         return Either.right(filtered.isNotEmpty ? filtered : cachedExams);
       }

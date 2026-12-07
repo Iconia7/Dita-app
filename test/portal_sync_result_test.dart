@@ -1,4 +1,6 @@
 import 'package:dita_app/data/models/portal_sync_result.dart';
+import 'package:dita_app/data/models/timetable_model.dart';
+import 'package:dita_app/data/repositories/timetable_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -81,6 +83,40 @@ void main() {
       expect(result.classes, isEmpty);
       expect(result.exams, isEmpty);
       expect(result.examCount, 0);
+    });
+  });
+
+  group('normalizeExamCode & matchesExamCode', () {
+    TimetableModel makeExam(String? code, [String? title]) => TimetableModel(
+          id: 1,
+          type: 'exam',
+          title: title ?? code ?? 'Untitled',
+          code: code,
+          dayOfWeek: 'Friday',
+          startTime: '08:30',
+          endTime: '11:30',
+        );
+
+    test('strips hyphens, spaces, and punctuation', () {
+      expect(normalizeExamCode('ACS-442 A'), 'ACS442A');
+      expect(normalizeExamCode(' nur-229r a '), 'NUR229RA');
+    });
+
+    test('matches nursing portal section/track suffixes without cross-matching siblings', () {
+      expect(matchesExamCode(makeExam('NUR229'), 'NUR229RA'), isTrue);
+      expect(matchesExamCode(makeExam('NUR229'), 'NUR-229R A'), isTrue);
+      expect(matchesExamCode(makeExam('NUR320R'), 'NUR320RA'), isTrue);
+      expect(matchesExamCode(makeExam('NUR320R'), 'NUR320A'), isTrue);
+      expect(matchesExamCode(makeExam('NUR422'), 'NUR422A'), isTrue);
+      expect(matchesExamCode(makeExam('NUP225U'), 'NUP225UA'), isTrue);
+      expect(matchesExamCode(makeExam('NUP225U'), 'NUP225A'), isTrue);
+      expect(matchesExamCode(makeExam('NUP320'), 'NUP320UA'), isTrue);
+      expect(matchesExamCode(makeExam('NUR320R'), 'NUR 320'), isTrue);
+
+      // Must NOT cross-match sibling sections, different prefixes, or null codes
+      expect(matchesExamCode(makeExam('ACS401A'), 'ACS401B'), isFalse);
+      expect(matchesExamCode(makeExam('NUP225U'), 'NUR225A'), isFalse);
+      expect(matchesExamCode(makeExam(null, 'Other'), 'ACS401A'), isFalse);
     });
   });
 }

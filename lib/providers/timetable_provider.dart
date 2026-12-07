@@ -123,16 +123,9 @@ class ExamsNotifier extends StateNotifier<AsyncValue<List<TimetableModel>>> {
       // Seed immediately from cache so the screen is never blank
       final cached = await _repository.localDataSource.getCachedExams();
       if (cached.isNotEmpty) {
-        final filteredCache = cached.where((e) {
-          final cleanCode = e.code?.replaceAll(' ', '').toUpperCase() ?? '';
-          final cleanTitle = e.title.replaceAll(' ', '').toUpperCase();
-          return codes.any((c) {
-            final check = c.replaceAll(RegExp(r'[^A-Z0-9]'), '').toUpperCase();
-            // Bidirectional check: either the class contains the exam code OR vice versa
-            // This handles NUR-120R B (check) matching with NUR120 (cleanCode)
-            return cleanCode.contains(check) || check.contains(cleanCode) || cleanTitle.contains(check);
-          });
-        }).toList();
+        final filteredCache = cached
+            .where((e) => codes.any((c) => matchesExamCode(e, c)))
+            .toList();
         // Show cache immediately (don't set loading — avoids spinner flash)
         if (filteredCache.isNotEmpty) {
           state = AsyncValue.data(filteredCache);
