@@ -4,7 +4,6 @@ import 'package:dita_app/data/datasources/local/timetable_local_datasource.dart'
 import 'package:dita_app/data/datasources/remote/timetable_remote_datasource.dart';
 import 'package:dita_app/data/repositories/timetable_repository.dart';
 import 'package:dita_app/data/models/timetable_model.dart';
-import 'package:dita_app/providers/auth_provider.dart';
 import 'package:dita_app/providers/network_provider.dart';
 import 'package:dita_app/services/scheduler_service.dart';
 import 'package:dita_app/services/home_widget_service.dart';
@@ -40,13 +39,13 @@ class TimetableNotifier extends StateNotifier<AsyncValue<List<TimetableModel>>> 
     try {
       state = const AsyncValue.loading();
       final result = await _repository.getTimetable();
-      
+
       result.fold(
         (failure) => state = AsyncValue.error(failure.message, StackTrace.current),
         (items) async {
           state = AsyncValue.data(items);
           SchedulerService.scheduleTimetableNotifications(items);
-          
+
           // Get cached exams to ensure widget shows them if present
           final exams = await _repository.localDataSource.getCachedExams();
           HomeWidgetService.updateWidget(items, exams: exams);
@@ -65,7 +64,7 @@ class TimetableNotifier extends StateNotifier<AsyncValue<List<TimetableModel>>> 
     try {
       state = const AsyncValue.loading();
       final result = await _repository.getExamsByCodes(codes);
-      
+
       result.fold(
         (failure) => state = AsyncValue.error(failure.message, StackTrace.current),
         (items) => state = AsyncValue.data(items),
@@ -78,15 +77,25 @@ class TimetableNotifier extends StateNotifier<AsyncValue<List<TimetableModel>>> 
   Future<bool> saveTimetable(List<TimetableModel> items) async {
     final result = await _repository.saveTimetable(items);
     return result.fold(
-      (failure) {
-        // AppLogger.error('Failed to save entries: ${failure.message}'); // Assuming AppLogger is defined elsewhere
-        return false;
-      },
+      (failure) => false,
       (_) {
         loadTimetable(); // Refresh local state
         return true;
       },
     );
+  }
+
+  /// Replace entire cached timetable (used after a fresh backend portal sync)
+  Future<bool> replaceTimetable(List<TimetableModel> items) async {
+    final result = await _repository.replaceTimetable(items);
+    final saved = result.fold((_) => false, (_) => true);
+    if (!saved) return false;
+
+    state = AsyncValue.data(items);
+    SchedulerService.scheduleTimetableNotifications(items);
+    final exams = await _repository.localDataSource.getCachedExams();
+    HomeWidgetService.updateWidget(items, exams: exams);
+    return true;
   }
 
   /// Clear all timetable data
@@ -157,6 +166,13 @@ class ExamsNotifier extends StateNotifier<AsyncValue<List<TimetableModel>>> {
     }
   }
 
+  /// Persist and expose exams returned directly by a backend portal sync
+  Future<void> setSyncedExams(List<TimetableModel> exams) async {
+    await _repository.cacheExams(exams);
+    state = AsyncValue.data(exams);
+    final timetable = await _repository.localDataSource.getLastTimetable();
+    HomeWidgetService.updateWidget(timetable, exams: exams);
+  }
 }
 
 final examsProvider = StateNotifierProvider<ExamsNotifier, AsyncValue<List<TimetableModel>>>((ref) {

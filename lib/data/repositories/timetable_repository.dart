@@ -1,9 +1,11 @@
 import '../../core/utils/either.dart';
+import '../../core/errors/exceptions.dart';
 import '../../core/errors/failures.dart';
 import '../../core/network/network_info.dart';
 import '../../utils/app_logger.dart';
 import '../datasources/local/timetable_local_datasource.dart';
 import '../datasources/remote/timetable_remote_datasource.dart';
+import '../models/portal_sync_result.dart';
 import '../models/timetable_model.dart';
 
 /// Repository for Timetable features
@@ -53,6 +55,59 @@ class TimetableRepository {
       return const Either.right(null);
     } catch (e) {
       return Either.left(CacheFailure('Failed to save timetable locally'));
+    }
+  }
+
+  /// Replace cached timetable with freshly synced portal classes
+  Future<Either<Failure, void>> replaceTimetable(List<TimetableModel> items) async {
+    try {
+      await localDataSource.cacheTimetable(items);
+      return const Either.right(null);
+    } catch (e) {
+      return Either.left(CacheFailure('Failed to save timetable locally'));
+    }
+  }
+
+  /// Replace cached exams with freshly synced portal exams
+  Future<Either<Failure, void>> cacheExams(List<TimetableModel> items) async {
+    try {
+      await localDataSource.cacheExams(items);
+      return const Either.right(null);
+    } catch (e) {
+      return Either.left(CacheFailure('Failed to save exams locally'));
+    }
+  }
+
+  /// Sync classes and matched exams from the student portal via the backend
+  Future<Either<Failure, PortalSyncResult>> syncPortal({
+    required String admissionNumber,
+    required String password,
+  }) async {
+    if (!await networkInfo.isConnected) {
+      return const Either.left(
+        NetworkFailure("You're offline. Check your internet connection and try again."),
+      );
+    }
+
+    try {
+      final result = await remoteDataSource.syncPortal(
+        admissionNumber: admissionNumber,
+        password: password,
+      );
+      return Either.right(result);
+    } on TimeoutException catch (e) {
+      return Either.left(TimeoutFailure(e.message));
+    } on NetworkException catch (e) {
+      return Either.left(NetworkFailure(e.message));
+    } on ApiException catch (e) {
+      return Either.left(ServerFailure(e.message, e.statusCode));
+    } on ServerException catch (e) {
+      return Either.left(ServerFailure(e.message, e.statusCode));
+    } on DataParsingException catch (e) {
+      return Either.left(ServerFailure(e.message));
+    } catch (e) {
+      AppLogger.error('Unexpected portal sync error', error: e);
+      return const Either.left(UnknownFailure('Sync failed. Please try again.'));
     }
   }
 

@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../models/portal_sync_result.dart';
 import '../../models/timetable_model.dart';
 import '../../../services/api_service.dart';
 import '../../../core/errors/exceptions.dart';
@@ -40,6 +41,35 @@ class TimetableRemoteDataSource {
     } catch (e, stackTrace) {
       AppLogger.error('Error fetching exams', error: e, stackTrace: stackTrace);
       throw DataParsingException('Failed to fetch personalized exams');
+    }
+  }
+
+  /// Sync student class timetable and matched exams via backend `/api/portal-sync/`.
+  Future<PortalSyncResult> syncPortal({
+    required String admissionNumber,
+    required String password,
+  }) async {
+    try {
+      final jsonMap = await ApiService.syncPortal(
+        admissionNumber: admissionNumber,
+        password: password,
+      );
+      final result = PortalSyncResult.fromJson(jsonMap);
+      AppLogger.success(
+        'Portal synced: ${result.classes.length} classes, ${result.exams.length} exams',
+      );
+      return result;
+    } on NetworkException {
+      rethrow;
+    } on TimeoutException {
+      rethrow;
+    } on ApiException {
+      rethrow;
+    } on ServerException {
+      rethrow;
+    } catch (e, stackTrace) {
+      AppLogger.error('Error parsing portal sync response', error: e, stackTrace: stackTrace);
+      throw DataParsingException('Received an unexpected response from the server.');
     }
   }
 

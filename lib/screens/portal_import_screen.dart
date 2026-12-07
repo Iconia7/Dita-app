@@ -1,17 +1,15 @@
-import 'dart:async';
-import 'dart:convert';
-import 'package:dita_app/screens/class_timetable_screen.dart';
-import 'package:dita_app/services/notification.dart'; 
+import 'package:dita_app/utils/dita_toast.dart';
 import 'package:dita_app/widgets/dita_loader.dart';
 import 'package:flutter/material.dart';
-import 'package:webview_flutter/webview_flutter.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../data/models/timetable_model.dart';
-import '../providers/timetable_provider.dart';
-import 'package:dita_app/utils/dita_toast.dart';
 
+import '../data/models/user_model.dart';
+import '../providers/auth_provider.dart';
+import '../providers/timetable_provider.dart';
+
+/// Native Daystar Student Portal sync screen backed by `POST /api/portal-sync/`.
+/// Syncs the student's class schedule locally (and pre-caches matched exams so
+/// `ExamTimetableScreen` and the home widget pick them up immediately).
 class PortalImportScreen extends ConsumerStatefulWidget {
   const PortalImportScreen({super.key});
 
@@ -20,382 +18,408 @@ class PortalImportScreen extends ConsumerStatefulWidget {
 }
 
 class _PortalImportScreenState extends ConsumerState<PortalImportScreen> {
-  late final WebViewController _controller;
-  bool _isLoading = true;
-  bool _hasExtracted = false; 
-  
-  // URL CONSTANTS
-  final String _targetUrl = 'https://student.daystar.ac.ke/Course/StudentTimetable';
+  static const Color _accentGold = Color(0xFFFFD700);
+  static const Color _navy = Color(0xFF003366);
+
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _admissionController;
+  final TextEditingController _passwordController = TextEditingController();
+  final FocusNode _passwordFocusNode = FocusNode();
+
+  bool _obscurePassword = true;
+  bool _isSyncing = false;
+  String? _errorMessage;
 
   @override
   void initState() {
     super.initState();
-    _controller = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setNavigationDelegate(
-        NavigationDelegate(
-          onPageStarted: (url) {
-             // Always show loader when a page starts loading
-             setState(() => _isLoading = true);
-          },
-          
-          onPageFinished: (url) async {
-            final String lowerUrl = url.toLowerCase();
-            final Uri uri = Uri.parse(url);
-
-            // LOGIC 1: WE ARE ON THE TIMETABLE PAGE
-            if (lowerUrl.contains("studenttimetable")) {
-                if (!_hasExtracted) {
-                   // Keep loader ON while we extract
-                   await Future.delayed(const Duration(seconds: 1)); // Wait for table render
-                   _extractTimetable();
-                } else {
-                   setState(() => _isLoading = false);
-                }
-                return;
-            }
-
-            // LOGIC 2: WE ARE ON THE LOGIN PAGE OR HOME PAGE
-            // FIX: Added check for root path ("/" or "") which is the login screen at student.daystar.ac.ke
-            bool isRootPage = uri.path.isEmpty || uri.path == "/";
-            
-            if (lowerUrl.contains("login") || 
-                lowerUrl.contains("account") || 
-                isRootPage) {
-                
-                setState(() => _isLoading = false); // <--- HIDE LOADER HERE
-                return;
-            }
-
-            // LOGIC 3: WE ARE SOMEWHERE ELSE (Likely Dashboard after successful login)
-            // If we are logged in (not login page) but not on the timetable, force redirect.
-            setState(() => _isLoading = true); // Show loader while redirecting
-            _controller.loadRequest(Uri.parse(_targetUrl));
-          },
-        ),
-      )
-      ..loadRequest(Uri.parse(_targetUrl)); 
+    final savedAdmission = ref.read(currentUserProvider)?.admissionNumber?.trim() ?? '';
+    _admissionController = TextEditingController(text: savedAdmission);
   }
 
-  Future<void> _extractTimetable() async {
-    // Flag to prevent double extraction
+  @override
+  void dispose() {
+    _passwordController.clear();
+    _passwordController.dispose();
+    _admissionController.dispose();
+    _passwordFocusNode.dispose();
+    super.dispose();
+  }
+
+  Future<void> _startSync() async {
+    if (_isSyncing) return;
+    FocusScope.of(context).unfocus();
+
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    final admission = _admissionController.text.trim();
+    final password = _passwordController.text;
+
     setState(() {
-      _hasExtracted = true;
+      _isSyncing = true;
+      _errorMessage = null;
     });
 
-    try {
-      // JS Injection to scrape the table
-      const String extractionScript = """
-      (function() {
-          var extractedData = [];
-          // Try specific class first
-          var table = document.querySelector('table.table.table-hover');
-          
-          // Fallback: Search all tables for 'Unit' and 'Period' headers
-          if (!table) {
-              var tables = document.getElementsByTagName('table');
-              for (var k = 0; k < tables.length; k++) {
-                  if (tables[k].innerText.indexOf('Unit') > -1 && tables[k].innerText.indexOf('Period') > -1) {
-                      table = tables[k];
-                      break;
-                  }
-              }
-          }
+    final result = await ref.read(timetableRepositoryProvider).syncPortal(
+          admissionNumber: admission,
+          password: password,
+        );
 
-          if (!table) return "NOT_FOUND";
+    if (!mounted) return;
 
-          var rows = table.querySelectorAll('tr');
-          
-          // Check if "My Timetable" header exists in any row of the table first
-          var hasMyTimetableHeader = false;
-          for (var k = 0; k < rows.length; k++) {
-              var rt = (rows[k].innerText || rows[k].textContent || "").trim().toLowerCase();
-              if (rt.indexOf("my timetable") > -1) {
-                  hasMyTimetableHeader = true;
-                  break;
-              }
-          }
-
-          // If the header row is found in the table, start as false and wait for it.
-          // Otherwise, start as true (assuming the table only contains the timetable entries).
-          var collecting = !hasMyTimetableHeader; 
-
-          for (var i = 0; i < rows.length; i++) {
-              var rowText = rows[i].innerText || rows[i].textContent;
-              rowText = rowText.trim();
-
-              // Start collecting after "My Timetable" header
-              if (rowText.toLowerCase().indexOf("my timetable") > -1) {
-                  collecting = true;
-                  continue; 
-              }
-
-              // Stop if we hit the next section
-              if (rowText.toLowerCase().indexOf("courses in timetable") > -1) {
-                  break; 
-              }
-
-              if (collecting) {
-                  var cells = rows[i].querySelectorAll('td');
-                  if (cells.length >= 5) {
-                      var unit = cells[0].innerText.trim();
-                      if (unit.toLowerCase() === "unit" || unit === "" || unit.toLowerCase().indexOf("course") > -1) continue;
-
-                      extractedData.push({
-                          "unit": unit,
-                          "section": cells[1] ? cells[1].innerText.trim() : "",
-                          "day": cells[2] ? cells[2].innerText.trim() : "",
-                          "period": cells[3] ? cells[3].innerText.trim() : "",
-                          "campus": cells[4] ? cells[4].innerText.trim() : "",
-                          "room": cells[5] ? cells[5].innerText.trim() : "",
-                          "lecturer": cells[6] ? cells[6].innerText.trim() : ""
-                      });
-                  }
-              }
-          }
-          
-          return JSON.stringify(extractedData);
-      })();
-      """;
-
-      final result = await _controller.runJavaScriptReturningResult(extractionScript);
-      
-      // Parse the result (WebView returns a JSON string, sometimes wrapped in quotes)
-      String jsonString = result.toString();
-      if (jsonString.startsWith('"') && jsonString.endsWith('"')) {
-        jsonString = jsonString.substring(1, jsonString.length - 1);
-        jsonString = jsonString.replaceAll(r'\"', '"').replaceAll(r'\\', r'\');
-      }
-
-      if (jsonString == "NOT_FOUND") {
-        _hasExtracted = false; // Allow retry
-        setState(() => _isLoading = false);
-        _showError("Could not find timetable. Please navigate to the correct page.");
-        return;
-      }
-
-      List<dynamic> rawData = [];
-      try {
-        rawData = json.decode(jsonString);
-      } catch (e) {
-        rawData = [];
-      }
-
-      if (rawData.isEmpty) {
-        _showError("Found the table, but it looks empty.");
-        setState(() => _isLoading = false);
-        return;
-      }
-
-      // Process Data
-      List<Map<String, dynamic>> finalClasses = [];
-
-      for (var item in rawData) {
-        if (item is! Map) continue;
-        String unitCode = (item['unit'] ?? '').toString();
-        String section = (item['section'] ?? '').toString();
-        String dayRaw = (item['day'] ?? '').toString();
-        String timeRange = (item['period'] ?? '').toString(); 
-        String venue = (item['room'] ?? '').toString();
-        String lecturer = (item['lecturer'] ?? '').toString();
-
-        if (unitCode.isEmpty) continue;
-
-        // Combine unit code with section letter (e.g., "ACS-442" + "A-ATH" = "ACS-442 A")
-        String code = unitCode;
-        if (section.isNotEmpty) {
-          // Extract just the letter before the dash (e.g., "A-ATH" -> "A")
-          final sectionLetter = section.split('-').first.trim();
-          if (sectionLetter.isNotEmpty) {
-            code = '$unitCode $sectionLetter';
-          }
-        }
-
-        String day = _cleanDay(dayRaw);
-        
-        String startTime = "08:00";
-        String endTime = "10:00";
-        if (timeRange.contains("-")) {
-          var parts = timeRange.split("-");
-          startTime = _convertTo24Hour(parts[0]);
-          endTime = _convertTo24Hour(parts[1]);
-        }
-
-        finalClasses.add({
-          "code": code,
-          "title": "Class: $code",
-          "venue": venue,
-          "lecturer": lecturer,
-          "day": day,
-          "startTime": startTime,
-          "endTime": endTime,
-          "id": (code + day).hashCode
+    await result.fold(
+      (failure) async {
+        setState(() {
+          _isSyncing = false;
+          _errorMessage = failure.message;
         });
-      }
-
-      if (finalClasses.isNotEmpty) {
-        await _saveClasses(finalClasses);
-      } else {
-        _showError("No valid class entries could be parsed.");
-        setState(() => _isLoading = false);
-        _hasExtracted = false;
-      }
-
-    } catch (e) {
-      debugPrint("Timetable extraction error: $e");
-      setState(() => _isLoading = false);
-      _showError("Extraction failed. Please try again.");
-      _hasExtracted = false;
-    }
-  }
-
-  // --- HELPERS ---
-  String _cleanDay(String dayRaw) {
-    String d = dayRaw.toUpperCase();
-    if (d.contains("MON")) return "Monday";
-    if (d.contains("TUE")) return "Tuesday";
-    if (d.contains("WED")) return "Wednesday";
-    if (d.contains("THU")) return "Thursday";
-    if (d.contains("FRI")) return "Friday";
-    if (d.contains("SAT")) return "Saturday";
-    if (d.contains("SUN")) return "Sunday";
-    return "Monday"; 
-  }
-
-  String _convertTo24Hour(String timeStr) {
-    try {
-      // Normalize: 12.05 PM -> 12:05 PM
-      timeStr = timeStr.toUpperCase().replaceAll(".", ":").trim(); 
-      bool isPM = timeStr.contains("PM");
-      bool isAM = timeStr.contains("AM");
-      String cleanTime = timeStr.replaceAll("AM", "").replaceAll("PM", "").trim();
-      
-      // Split by colon (now handles both 12:05 and the converted 12.05)
-      List<String> parts = cleanTime.split(":");
-      int hour = int.tryParse(parts[0]) ?? 8;
-      int minute = parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0;
-      
-      if (isPM && hour != 12) hour += 12;
-      if (isAM && hour == 12) hour = 0;
-      
-      // Safety clamp to valid 24h range
-      hour = hour.clamp(0, 23);
-      minute = minute.clamp(0, 59);
-      
-      return "${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}";
-    } catch (e) {
-      return "08:00";
-    }
-  }
-
-  Future<void> _saveClasses(List<Map<String, dynamic>> newClassesData) async {
-    List<TimetableModel> models = [];
-    
-    for(var data in newClassesData) {
-       final model = TimetableModel(
-         id: data['id'],
-         type: 'class',
-         title: data['title'],
-         code: data['code'],
-         venue: data['venue'],
-         lecturer: data['lecturer'],
-         dayOfWeek: data['day'],
-         startTime: data['startTime'],
-         endTime: data['endTime'],
-       );
-       models.add(model);
-
-       // Schedule Notification
-       try {
-         TimeOfDay t = TimeOfDay(
-           hour: int.parse(model.startTime.split(":")[0]), 
-           minute: int.parse(model.startTime.split(":")[1])
-         );
-         
-         await NotificationService.scheduleClassNotification(
-           id: model.id,
-           title: model.code ?? model.title,
-           venue: model.venue ?? 'TBA',
-           dayOfWeek: model.dayNumber + 1, // dayNumber is 0-indexed (Mon=0), scheduleClassNotification expects 1-indexed (Mon=1)
-           startTime: t,
-         );
-       } catch (notificationError) {
-         debugPrint("Failed to schedule class notification for ${model.code}: $notificationError");
-       }
-    }
-
-    final success = await ref.read(timetableProvider.notifier).saveTimetable(models);
-
-    if (mounted) {
-      if (success) {
-        // Explicitly refresh the provider to load the saved data
-        await ref.read(timetableProvider.notifier).loadTimetable();
-        
-        if (mounted) {
-          DitaToast.success(context, "Success! Imported ${models.length} classes.");
-          
-          // Small delay for UI feedback, then pop back
-          await Future.delayed(const Duration(milliseconds: 300));
-          if (mounted) {
-            Navigator.of(context).pop();
+      },
+      (syncData) async {
+        if (syncData.classes.isEmpty) {
+          if (syncData.exams.isNotEmpty) {
+            await ref.read(examsProvider.notifier).setSyncedExams(syncData.exams);
           }
+          if (!mounted) return;
+          setState(() {
+            _isSyncing = false;
+            _errorMessage = syncData.codesFound.isNotEmpty
+                ? 'Found ${syncData.codesFound.length} unit(s), but no class schedule rows were returned. Check your portal timetable or try again later.'
+                : 'No classes were found on your student portal timetable.';
+          });
+          return;
         }
-      } else {
-        DitaToast.error(context, "Failed to save classes locally.");
-      }
-    }
-  }
 
-  void _showError(String msg) {
-    if(mounted) DitaToast.error(context, msg);
+        final saved = await ref.read(timetableProvider.notifier).replaceTimetable(syncData.classes);
+        if (!mounted) return;
+
+        if (!saved) {
+          setState(() {
+            _isSyncing = false;
+            _errorMessage = 'Synced from portal, but failed to save classes locally. Please try again.';
+          });
+          return;
+        }
+
+        if (syncData.exams.isNotEmpty) {
+          await ref.read(examsProvider.notifier).setSyncedExams(syncData.exams);
+        } else {
+          await ref.read(timetableRepositoryProvider).cacheExams(const []);
+          ref.invalidate(examsProvider);
+        }
+
+        _passwordController.clear();
+        if (!mounted) return;
+
+        final classCount = syncData.classes.length;
+        final examCount = syncData.exams.length;
+        final classLabel = '$classCount class${classCount == 1 ? '' : 'es'}';
+        final message = examCount > 0
+            ? 'Synced $classLabel and $examCount exam${examCount == 1 ? '' : 's'}.'
+            : 'Synced $classLabel.';
+
+        DitaToast.success(context, message);
+        Navigator.of(context).pop(true);
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    // 🟢 Theme Helpers
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final overlayColor = isDark ? Colors.black.withOpacity(0.9) : Colors.white.withOpacity(0.9);
-    final primaryColor = Theme.of(context).primaryColor;
-    final textColor = Theme.of(context).textTheme.bodyLarge?.color;
+    // Pre-fill admission number if user profile finishes loading after initState
+    ref.listen<AsyncValue<UserModel?>>(authProvider, (_, next) {
+      next.whenData((user) {
+        final adm = user?.admissionNumber?.trim() ?? '';
+        if (adm.isNotEmpty && _admissionController.text.trim().isEmpty) {
+          _admissionController.text = adm;
+        }
+      });
+    });
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text("Syncing...", style: TextStyle(color: Colors.white, fontSize: 18)),
-        backgroundColor: primaryColor,
-        centerTitle: true,
-        leading: IconButton(
-          icon: const Icon(Icons.close, color: Colors.white),
-          onPressed: () => Navigator.pop(context),
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final primaryColor = theme.primaryColor;
+    final cardColor = theme.cardColor;
+    final textColor = theme.textTheme.bodyLarge?.color ?? (isDark ? Colors.white : const Color(0xFF1E293B));
+    final subTextColor = isDark ? Colors.grey[400]! : const Color(0xFF64748B);
+    final borderColor = isDark ? Colors.white24 : const Color(0xFFCBD5E1);
+
+    return PopScope(
+      canPop: !_isSyncing,
+      child: Scaffold(
+        backgroundColor: theme.scaffoldBackgroundColor,
+        appBar: AppBar(
+          title: Text(
+            _isSyncing ? 'Syncing…' : 'Sync from Portal',
+            style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700),
+          ),
+          backgroundColor: primaryColor,
+          centerTitle: true,
+          leading: IconButton(
+            icon: const Icon(Icons.close, color: Colors.white),
+            tooltip: 'Close',
+            onPressed: _isSyncing ? null : () => Navigator.of(context).pop(),
+          ),
+        ),
+        body: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 440),
+                child: _isSyncing
+                    ? _buildLoadingView(textColor, subTextColor)
+                    : _buildFormView(
+                        isDark: isDark,
+                        primaryColor: primaryColor,
+                        cardColor: cardColor,
+                        textColor: textColor,
+                        subTextColor: subTextColor,
+                        borderColor: borderColor,
+                      ),
+              ),
+            ),
+          ),
         ),
       ),
-      body: Stack(
-        children: [
-          WebViewWidget(controller: _controller),
-          
-          // LOADING OVERLAY (Theme Aware)
-          if (_isLoading)
-            Container(
-              color: overlayColor,
-              child: Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
+    );
+  }
+
+  Widget _buildLoadingView(Color textColor, Color subTextColor) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const DaystarSpinner(size: 110),
+        const SizedBox(height: 24),
+        Text(
+          'Signing in to the portal…',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textColor),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Fetching your registered classes and matching exams.\nThis can take up to 30 seconds.',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 14, color: subTextColor, height: 1.45),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFormView({
+    required bool isDark,
+    required Color primaryColor,
+    required Color cardColor,
+    required Color textColor,
+    required Color subTextColor,
+    required Color borderColor,
+  }) {
+    final fillColor = isDark ? Colors.white.withValues(alpha: 0.06) : const Color(0xFFF8FAFC);
+
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: cardColor,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.06),
+            blurRadius: 20,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Form(
+        key: _formKey,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Center(
+              child: Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(
+                  color: _accentGold.withValues(alpha: isDark ? 0.18 : 0.22),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(
+                  Icons.sync_rounded,
+                  size: 30,
+                  color: isDark ? _accentGold : _navy,
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Student Portal Sync',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: textColor),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Sign in with your Daystar student portal details to load your classes and exams automatically.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13.5, color: subTextColor, height: 1.4),
+            ),
+            const SizedBox(height: 24),
+            Text(
+              'Admission number',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: textColor),
+            ),
+            const SizedBox(height: 6),
+            TextFormField(
+              controller: _admissionController,
+              textInputAction: TextInputAction.next,
+              autocorrect: false,
+              autofillHints: const [AutofillHints.username],
+              style: TextStyle(color: textColor, fontSize: 15),
+              onFieldSubmitted: (_) => _passwordFocusNode.requestFocus(),
+              decoration: InputDecoration(
+                hintText: 'e.g. 22-0001',
+                hintStyle: TextStyle(color: subTextColor.withValues(alpha: 0.7)),
+                prefixIcon: Icon(Icons.badge_outlined, color: subTextColor, size: 20),
+                filled: true,
+                fillColor: fillColor,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: borderColor),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: borderColor),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: isDark ? _accentGold : primaryColor, width: 1.8),
+                ),
+              ),
+              validator: (value) {
+                if (value == null || value.trim().isEmpty) {
+                  return 'Enter your admission number.';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Portal password',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: textColor),
+            ),
+            const SizedBox(height: 6),
+            TextFormField(
+              controller: _passwordController,
+              focusNode: _passwordFocusNode,
+              obscureText: _obscurePassword,
+              textInputAction: TextInputAction.done,
+              autocorrect: false,
+              enableSuggestions: false,
+              autofillHints: const [AutofillHints.password],
+              style: TextStyle(color: textColor, fontSize: 15),
+              onFieldSubmitted: (_) => _startSync(),
+              decoration: InputDecoration(
+                hintText: 'Enter your portal password',
+                hintStyle: TextStyle(color: subTextColor.withValues(alpha: 0.7)),
+                prefixIcon: Icon(Icons.lock_outline_rounded, color: subTextColor, size: 20),
+                suffixIcon: IconButton(
+                  tooltip: _obscurePassword ? 'Show password' : 'Hide password',
+                  icon: Icon(
+                    _obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                    color: subTextColor,
+                    size: 20,
+                  ),
+                  onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                ),
+                filled: true,
+                fillColor: fillColor,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: borderColor),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: borderColor),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: isDark ? _accentGold : primaryColor, width: 1.8),
+                ),
+              ),
+              validator: (value) {
+                if (value == null || value.isEmpty) {
+                  return 'Enter your portal password.';
+                }
+                return null;
+              },
+            ),
+            if (_errorMessage != null) ...[
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: isDark ? const Color(0xFF450A0A) : const Color(0xFFFEF2F2),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: isDark ? const Color(0xFF991B1B) : const Color(0xFFFECACA),
+                  ),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const DaystarSpinner(size: 120),
-                    const SizedBox(height: 20),
-                    Text(
-                      "Connecting to Portal...",
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textColor),
+                    Icon(
+                      Icons.error_outline_rounded,
+                      size: 18,
+                      color: isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C),
                     ),
-                    const SizedBox(height: 10),
-                    Text(
-                      "Please Login if requested.",
-                      style: TextStyle(color: isDark ? Colors.grey[400] : Colors.grey[600]),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _errorMessage!,
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 1.35,
+                          color: isDark ? const Color(0xFFFECACA) : const Color(0xFFB91C1C),
+                        ),
+                      ),
                     ),
                   ],
                 ),
               ),
+            ],
+            const SizedBox(height: 22),
+            SizedBox(
+              height: 50,
+              child: ElevatedButton.icon(
+                onPressed: _isSyncing ? null : _startSync,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: isDark ? _accentGold : _navy,
+                  foregroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                ),
+                icon: const Icon(Icons.sync_rounded, size: 20),
+                label: const Text('Start Sync'),
+              ),
             ),
-        ],
+            const SizedBox(height: 14),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.verified_user_outlined, size: 14, color: subTextColor),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    'Your password is never stored. It is only used once to fetch your timetable.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 11.5, color: subTextColor),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

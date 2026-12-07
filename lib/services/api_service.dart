@@ -1,3 +1,4 @@
+import 'dart:async' as async_dart;
 import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
@@ -24,6 +25,7 @@ class ApiService {
   
   // Request timeout duration
   static const Duration _timeout = Duration(seconds: 30);
+  static const Duration _portalSyncTimeout = Duration(seconds: 70);
   static const Duration _mediaTimeout = Duration(minutes: 2);
 
   // --- 🔍 SECURE HEADERS (Using Encrypted Storage) ---
@@ -1206,6 +1208,85 @@ class ApiService {
       AppLogger.error('Error fetching promotions', error: e, stackTrace: stackTrace);
     }
     return [];
+  }
+
+  /// Sync classes and matched exams from the Daystar Student Portal via the backend.
+  /// Credentials are sent once over HTTPS and never logged or stored.
+  static Future<Map<String, dynamic>> syncPortal({
+    required String admissionNumber,
+    required String password,
+  }) async {
+    try {
+      AppLogger.api('POST', '/portal-sync/');
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/portal-sync/'),
+            headers: const {
+              'Content-Type': 'application/json; charset=UTF-8',
+              'Accept': 'application/json',
+            },
+            body: jsonEncode({
+              'admission_number': admissionNumber.trim(),
+              'password': password,
+            }),
+          )
+          .timeout(_portalSyncTimeout);
+
+      final contentType = (response.headers['content-type'] ?? '').toLowerCase();
+      final isJson = contentType.contains('application/json');
+      Map<String, dynamic>? body;
+      if (isJson) {
+        try {
+          final decoded = jsonDecode(response.body);
+          if (decoded is Map<String, dynamic>) {
+            body = decoded;
+          }
+        } catch (_) {
+          body = null;
+        }
+      }
+
+      if (response.statusCode == 200 && body != null) {
+        return body;
+      }
+
+      final serverError = body?['error']?.toString().trim();
+      if (serverError != null && serverError.isNotEmpty) {
+        throw ApiException(serverError, statusCode: response.statusCode);
+      }
+
+      if (response.statusCode == 429) {
+        throw ServerException(
+          'Too many sync attempts. Please wait a few minutes and try again.',
+          statusCode: 429,
+        );
+      }
+      if (response.statusCode == 502 ||
+          response.statusCode == 503 ||
+          response.statusCode == 504) {
+        throw ServerException(
+          'The server or student portal is not responding right now. Please try again shortly.',
+          statusCode: response.statusCode,
+        );
+      }
+
+      throw ServerException(
+        'Portal sync failed (error ${response.statusCode}). Please try again.',
+        statusCode: response.statusCode,
+      );
+    } on async_dart.TimeoutException {
+      throw TimeoutException(
+        'Sync timed out after 70 seconds. The portal is slow or the connection dropped. Please try again.',
+      );
+    } on SocketException {
+      throw NetworkException(
+        "Couldn't reach the server. Check your internet connection and try again.",
+      );
+    } on http.ClientException {
+      throw NetworkException(
+        "Couldn't reach the server. Check your internet connection and try again.",
+      );
+    }
   }
 
   // --- GENERIC METHODS ---
