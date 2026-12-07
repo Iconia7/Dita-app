@@ -56,20 +56,7 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   
   if (message.data['type'] == 'announcement') {
     print('✅ Creating announcement notification...');
-    await AwesomeNotifications().createNotification(
-      content: NotificationContent(
-        id: message.messageId.hashCode, 
-        channelKey: 'dita_announcements',
-        title: message.data['title'] ?? 'DITA Update',
-        body: message.data['message_body'] ?? 'New announcement available.',
-        notificationLayout: NotificationLayout.BigPicture, 
-        bigPicture: message.data['image'], 
-        color: const Color(0xFF003366),
-        backgroundColor: Colors.white,
-        wakeUpScreen: true,
-        category: NotificationCategory.Social,
-      ),
-    );
+    await NotificationService.showAnnouncementNotification(message);
     print('✅ Background notification created!');
   } else {
     print('⚠️ Message type not "announcement": ${message.data['type']}');

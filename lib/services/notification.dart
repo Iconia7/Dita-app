@@ -131,26 +131,34 @@ class NotificationService {
       
       if (message.data['type'] == 'announcement') {
         AppLogger.info('✅ Showing announcement notification...');
-        _showCustomFirebaseNotification(message);
+        showAnnouncementNotification(message);
       } else {
         AppLogger.warning('⚠️ Unknown message type: ${message.data['type']}');
       }
     });
   }
-  
 
-  static Future<void> _showCustomFirebaseNotification(RemoteMessage message) async {
-    // Always show backend announcements even if planner reminders are off? 
-    // Usually yes, but if you want to silence EVERYTHING, check _notificationsEnabled here too.
-    
+  /// Displays an announcement push notification (shared by foreground and background handlers).
+  /// Uses [NotificationLayout.BigPicture] only when an image URL is present; otherwise uses
+  /// [NotificationLayout.BigText] so Android expands the full multi-line body.
+  static Future<void> showAnnouncementNotification(RemoteMessage message) async {
+    final rawTitle = (message.data['title'] ?? '').toString().trim();
+    final rawBody = (message.data['message_body'] ?? '').toString().trim();
+    final rawImage = (message.data['image'] ?? '').toString().trim();
+    final hasImage = rawImage.isNotEmpty;
+
+    final title = rawTitle.isNotEmpty ? rawTitle : 'DITA Update';
+    final body = rawBody.isNotEmpty ? rawBody : 'New announcement available.';
+    final id = _positiveId((message.messageId ?? '${title}_$body').hashCode);
+
     await AwesomeNotifications().createNotification(
       content: NotificationContent(
-        id: message.messageId.hashCode,
+        id: id,
         channelKey: 'dita_announcements',
-        title: message.data['title'] ?? 'DITA Update', 
-        body: message.data['message_body'] ?? 'New announcement available.',
-        notificationLayout: NotificationLayout.BigPicture, 
-        bigPicture: message.data['image'], 
+        title: title,
+        body: body,
+        notificationLayout: hasImage ? NotificationLayout.BigPicture : NotificationLayout.BigText,
+        bigPicture: hasImage ? rawImage : null,
         color: const Color(0xFF003366),
         backgroundColor: Colors.white,
         wakeUpScreen: true,
