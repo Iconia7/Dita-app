@@ -229,38 +229,43 @@ class TimetableModel {
     return days.indexOf(dayOfWeek);
   }
 
-  /// Check if exam is in the past
-  bool get isPastExam {
+  /// Check if exam is in the past at [now] (in local time).
+  bool isExamPastAt(DateTime now) {
     if (examDate == null) return false;
-    final now = DateTime.now();
-    
-    // If it's a previous day, it's definitely past
-    final examDay = DateTime(examDate!.year, examDate!.month, examDate!.day);
-    final today = DateTime(now.year, now.month, now.day);
-    
+    final localNow = now.toLocal();
+    final localStart = examDate!.toLocal();
+    final examEnd = resolvedExamEnd;
+    if (examEnd != null) {
+      return localNow.isAfter(examEnd);
+    }
+
+    final examDay = DateTime(localStart.year, localStart.month, localStart.day);
+    final today = DateTime(localNow.year, localNow.month, localNow.day);
+
     if (examDay.isBefore(today)) return true;
     if (examDay.isAfter(today)) return false;
-    
-    // If it's today, check the end time
-    try {
-      final endParts = endTime.split(':');
-      final examEndTime = DateTime(
-        now.year, now.month, now.day,
-        int.parse(endParts[0]),
-        int.parse(endParts[1]),
-      );
-      return now.isAfter(examEndTime);
-    } catch (e) {
-      // Fallback if time format is invalid
-      return false;
-    }
+
+    return localNow.isAfter(localStart.add(const Duration(hours: 2)));
   }
+
+  /// Check if exam is currently in progress at [now] (in local time).
+  bool isExamInSessionAt(DateTime now) {
+    if (examDate == null) return false;
+    final localNow = now.toLocal();
+    final localStart = examDate!.toLocal();
+    final examEnd = resolvedExamEnd ?? localStart.add(const Duration(hours: 2));
+    return !localNow.isBefore(localStart) && localNow.isBefore(examEnd);
+  }
+
+  /// Check if exam is in the past
+  bool get isPastExam => isExamPastAt(DateTime.now());
 
   /// Check if exam is upcoming (within 7 days)
   bool get isUpcomingExam {
     if (examDate == null) return false;
     final now = DateTime.now();
+    final localStart = examDate!.toLocal();
     final sevenDaysFromNow = now.add(const Duration(days: 7));
-    return examDate!.isAfter(now) && examDate!.isBefore(sevenDaysFromNow);
+    return localStart.isAfter(now) && localStart.isBefore(sevenDaysFromNow);
   }
 }

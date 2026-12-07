@@ -170,9 +170,12 @@ class TimetableRepository {
       try {
         final remoteItems = await remoteDataSource.getExamsByCodes(codes);
 
-        // Merge: keep cached exams for other codes, update/add new ones
+        // Merge: drop stale prior-semester exams (>45 days past), keep recent ones, and update/add fresh matches
+        final staleCutoff = DateTime.now().subtract(const Duration(days: 45));
         final Map<String, TimetableModel> mergedMap = {
-          for (var e in cachedExams) (e.code ?? e.id.toString()): e,
+          for (var e in cachedExams)
+            if (e.examDate == null || !e.examDate!.toLocal().isBefore(staleCutoff))
+              (e.code ?? e.id.toString()): e,
         };
         for (var e in remoteItems) {
           mergedMap[e.code ?? e.id.toString()] = e;

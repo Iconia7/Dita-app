@@ -6,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/models/user_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/timetable_provider.dart';
-import '../services/scheduler_service.dart';
 
 /// Native Daystar Student Portal sync screen backed by `POST /api/portal-sync/`.
 /// Syncs the student's class schedule locally (and pre-caches matched exams so
@@ -90,7 +89,9 @@ class _PortalImportScreenState extends ConsumerState<PortalImportScreen> {
           return;
         }
 
-        final saved = await ref.read(timetableProvider.notifier).replaceTimetable(syncData.classes);
+        final saved = await ref
+            .read(timetableProvider.notifier)
+            .replaceTimetable(syncData.classes, updateWidget: false);
         if (!mounted) return;
 
         if (!saved) {
@@ -101,13 +102,8 @@ class _PortalImportScreenState extends ConsumerState<PortalImportScreen> {
           return;
         }
 
-        if (syncData.exams.isNotEmpty) {
-          await ref.read(examsProvider.notifier).setSyncedExams(syncData.exams);
-        } else {
-          await ref.read(timetableRepositoryProvider).cacheExams(const []);
-          await SchedulerService.scheduleExamNotifications(const []);
-          ref.invalidate(examsProvider);
-        }
+        // Always sync exams (including empty list) so reminders & home widget clear stale seasons
+        await ref.read(examsProvider.notifier).setSyncedExams(syncData.exams);
 
         _passwordController.clear();
         if (!mounted) return;

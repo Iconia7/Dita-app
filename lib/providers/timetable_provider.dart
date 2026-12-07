@@ -87,15 +87,20 @@ class TimetableNotifier extends StateNotifier<AsyncValue<List<TimetableModel>>> 
   }
 
   /// Replace entire cached timetable (used after a fresh backend portal sync)
-  Future<bool> replaceTimetable(List<TimetableModel> items) async {
+  Future<bool> replaceTimetable(
+    List<TimetableModel> items, {
+    bool updateWidget = true,
+  }) async {
     final result = await _repository.replaceTimetable(items);
     final saved = result.fold((_) => false, (_) => true);
     if (!saved) return false;
 
     state = AsyncValue.data(items);
     await SchedulerService.scheduleClassNotifications(items);
-    final exams = await _repository.localDataSource.getCachedExams();
-    HomeWidgetService.updateWidget(items, exams: exams);
+    if (updateWidget) {
+      final exams = await _repository.localDataSource.getCachedExams();
+      HomeWidgetService.updateWidget(items, exams: exams);
+    }
     return true;
   }
 

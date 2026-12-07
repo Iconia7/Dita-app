@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:intl/intl.dart';
 import '../data/models/timetable_model.dart';
 
 class HomeWidgetUI extends StatelessWidget {
@@ -7,6 +8,7 @@ class HomeWidgetUI extends StatelessWidget {
   final List<TimetableModel> todayExams;
   final bool isExamSeason;
   final String dateStr;
+  final DateTime? now;
 
   const HomeWidgetUI({
     super.key,
@@ -14,6 +16,7 @@ class HomeWidgetUI extends StatelessWidget {
     this.todayExams = const [],
     this.isExamSeason = false,
     required this.dateStr,
+    this.now,
   });
 
   // DITA Brand Colors
@@ -22,11 +25,11 @@ class HomeWidgetUI extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
-    final currentClass = _getCurrentClass(now);
-    final nextClass = _getNextClass(now);
+    final currentNow = (now ?? DateTime.now()).toLocal();
+    final currentClass = _getCurrentClass(currentNow);
+    final nextClass = _getNextClass(currentNow);
     final totalClasses = _getTotalClassesToday();
-    final completedClasses = _getCompletedClasses(now);
+    final completedClasses = _getCompletedClasses(currentNow);
     
     return Container(
       width: 400,
@@ -58,11 +61,11 @@ class HomeWidgetUI extends StatelessWidget {
           const SizedBox(height: 20),
           Expanded(
             child: (isExamSeason && todayExams.isNotEmpty)
-                ? _buildExamState(todayExams.first, now)
+                ? _buildExamState(todayExams.first, currentNow)
                 : currentClass != null
-                    ? _buildInSessionState(currentClass, now)
+                    ? _buildInSessionState(currentClass, currentNow)
                     : nextClass != null
-                        ? _buildUpcomingState(nextClass, now, totalClasses, completedClasses)
+                        ? _buildUpcomingState(nextClass, currentNow, totalClasses, completedClasses)
                         : _buildAllClearState(totalClasses),
           ),
           if (totalClasses > 0 && !isExamSeason) ...[
@@ -73,6 +76,7 @@ class HomeWidgetUI extends StatelessWidget {
           _buildFooter(
             currentClass != null && !isExamSeason,
             nextClass != null && !isExamSeason,
+            currentNow,
             isExamSeason: isExamSeason,
           ),
         ],
@@ -195,22 +199,28 @@ class HomeWidgetUI extends StatelessWidget {
           child: Column(
             children: [
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    children: [
-                      Icon(Icons.location_on_rounded, color: ditaGold, size: 18),
-                      const SizedBox(width: 8),
-                      Text(
-                        currentClass.venue ?? 'TBA',
-                        style: GoogleFonts.inter(
-                          color: Colors.white.withOpacity(0.9),
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Icon(Icons.location_on_rounded, color: ditaGold, size: 18),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            currentClass.venue ?? 'TBA',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.inter(
+                              color: Colors.white.withOpacity(0.9),
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
+                  const SizedBox(width: 8),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     decoration: BoxDecoration(
@@ -236,48 +246,104 @@ class HomeWidgetUI extends StatelessWidget {
   }
 
   Widget _buildExamState(TimetableModel exam, DateTime now) {
-    final status = exam.isPastExam ? "COMPLETED" : "UPCOMING EXAM";
-    final isUrgent = !exam.isPastExam;
+    final localExam = exam.examDate?.toLocal();
+    final isToday = localExam != null &&
+        localExam.year == now.year &&
+        localExam.month == now.month &&
+        localExam.day == now.day;
+    final isInSession = exam.isExamInSessionAt(now);
+    final isPast = exam.isExamPastAt(now);
+
+    final String status;
+    final Color statusColor;
+    if (isInSession) {
+      status = 'IN PROGRESS';
+      statusColor = const Color(0xFF00FF88);
+    } else if (isPast) {
+      status = 'COMPLETED';
+      statusColor = Colors.grey;
+    } else if (isToday) {
+      status = "TODAY'S EXAM";
+      statusColor = ditaGold;
+    } else {
+      status = 'UPCOMING EXAM';
+      statusColor = ditaGold;
+    }
+
+    final timeLabel = exam.formattedExamTimeRange.isNotEmpty
+        ? exam.formattedExamTimeRange
+        : exam.startTime;
+    final examDayLabel = (!isToday && localExam != null)
+        ? DateFormat('EEE, d MMM').format(localExam).toUpperCase()
+        : null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Container(
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(
-                color: isUrgent ? ditaGold : Colors.grey,
-                shape: BoxShape.circle,
-                boxShadow: isUrgent ? [
-                  BoxShadow(
-                    color: ditaGold.withOpacity(0.6),
-                    blurRadius: 12,
-                    spreadRadius: 3,
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: statusColor,
+                    shape: BoxShape.circle,
+                    boxShadow: !isPast
+                        ? [
+                            BoxShadow(
+                              color: statusColor.withOpacity(0.6),
+                              blurRadius: 12,
+                              spreadRadius: 3,
+                            ),
+                          ]
+                        : [],
                   ),
-                ] : [],
-              ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  status,
+                  style: GoogleFonts.inter(
+                    color: statusColor,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 1.2,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(width: 10),
-            Text(
-              status,
-              style: GoogleFonts.inter(
-                color: isUrgent ? ditaGold : Colors.grey,
-                fontSize: 10,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 1.2,
+            if (examDayLabel != null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: ditaGold.withOpacity(0.18),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: ditaGold.withOpacity(0.45)),
+                ),
+                child: Text(
+                  examDayLabel,
+                  style: GoogleFonts.inter(
+                    color: ditaGold,
+                    fontSize: 9,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.4,
+                  ),
+                ),
               ),
-            ),
           ],
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
         Text(
           exam.code ?? 'EXAM',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: GoogleFonts.outfit(
             color: ditaGold,
-            fontSize: 20,
+            fontSize: 19,
             fontWeight: FontWeight.w900,
           ),
         ),
@@ -286,17 +352,17 @@ class HomeWidgetUI extends StatelessWidget {
           exam.title,
           style: GoogleFonts.outfit(
             color: Colors.white,
-            fontSize: 24,
+            fontSize: 22,
             fontWeight: FontWeight.w800,
             letterSpacing: -0.5,
-            height: 1.1,
+            height: 1.15,
           ),
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
         Container(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           decoration: BoxDecoration(
             color: Colors.white.withOpacity(0.1),
             borderRadius: BorderRadius.circular(16),
@@ -305,34 +371,37 @@ class HomeWidgetUI extends StatelessWidget {
           child: Column(
             children: [
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    children: [
-                      Icon(Icons.location_on_rounded, color: ditaGold, size: 20),
-                      const SizedBox(width: 8),
-                      Text(
-                        exam.venue ?? 'TBA',
-                        style: GoogleFonts.inter(
-                          color: Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: ditaGold,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
+                  Icon(Icons.access_time_rounded, color: ditaGold, size: 17),
+                  const SizedBox(width: 8),
+                  Expanded(
                     child: Text(
-                      exam.startTime,
+                      timeLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: GoogleFonts.inter(
-                        color: ditaBlue,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w900,
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Icon(Icons.location_on_rounded, color: ditaGold, size: 17),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      exam.venue ?? 'TBA',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.inter(
+                        color: Colors.white.withOpacity(0.9),
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
@@ -436,12 +505,16 @@ class HomeWidgetUI extends StatelessWidget {
                 children: [
                   Icon(Icons.location_on_rounded, color: Colors.white60, size: 16),
                   const SizedBox(width: 6),
-                  Text(
-                    nextClass.venue ?? 'TBA',
-                    style: GoogleFonts.inter(
-                      color: Colors.white.withOpacity(0.8),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
+                  Expanded(
+                    child: Text(
+                      nextClass.venue ?? 'TBA',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.inter(
+                        color: Colors.white.withOpacity(0.8),
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ),
                 ],
@@ -547,8 +620,7 @@ class HomeWidgetUI extends StatelessWidget {
     );
   }
 
-  Widget _buildFooter(bool inSession, bool hasNext, {bool isExamSeason = false}) {
-    final now = DateTime.now();
+  Widget _buildFooter(bool inSession, bool hasNext, DateTime now, {bool isExamSeason = false}) {
     final contextMessage = _getContextualMessage(now, inSession, hasNext);
     
     return Column(
@@ -593,6 +665,8 @@ class HomeWidgetUI extends StatelessWidget {
           const SizedBox(height: 6),
           Text(
             contextMessage,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
             style: GoogleFonts.inter(
               color: Colors.white.withOpacity(0.5),
               fontSize: 10,
@@ -609,7 +683,7 @@ class HomeWidgetUI extends StatelessWidget {
   TimetableModel? _getCurrentClass(DateTime now) {
     for (var classItem in upcomingClasses) {
       final times = _parseClassTimes(classItem, now);
-      if (times != null && now.isAfter(times['start']!) && now.isBefore(times['end']!)) {
+      if (times != null && !now.isBefore(times['start']!) && now.isBefore(times['end']!)) {
         return classItem;
       }
     }
@@ -700,19 +774,25 @@ class HomeWidgetUI extends StatelessWidget {
     if (isExamSeason) {
       if (todayExams.isNotEmpty) {
         final exam = todayExams.first;
-        final isToday = exam.examDate != null && 
-            exam.examDate!.year == now.year && 
-            exam.examDate!.month == now.month && 
-            exam.examDate!.day == now.day;
-        
-        if (isToday) {
-          return 'Exam day! Success in your ${exam.title} exam. ✨';
-        } else {
-          final days = exam.examDate?.difference(DateTime(now.year, now.month, now.day)).inDays ?? 0;
-          return 'Study hard — next exam in $days ${days == 1 ? 'day' : 'days'}. 📚';
+        final localExam = exam.examDate?.toLocal();
+        if (localExam != null) {
+          final examDay = DateTime(localExam.year, localExam.month, localExam.day);
+          final today = DateTime(now.year, now.month, now.day);
+          final days = examDay.difference(today).inDays;
+
+          if (days == 0) {
+            if (exam.isExamPastAt(now)) {
+              return 'Exams complete for today! Well done.';
+            }
+            return 'Exam day! Success in your ${exam.code ?? exam.title} exam.';
+          } else if (days == 1) {
+            return 'Study hard — next exam is tomorrow.';
+          } else if (days > 1) {
+            return 'Study hard — next exam in $days days.';
+          }
         }
       }
-      return 'Exam season active. Keep focusing! 🎯';
+      return 'Exam season active. Keep focusing!';
     }
 
     final hour = now.hour;

@@ -20,6 +20,8 @@ import 'package:workmanager/workmanager.dart';
 @pragma('vm:entry-point') 
 void callbackDispatcher() {
   Workmanager().executeTask((task, inputData) async {
+    WidgetsFlutterBinding.ensureInitialized();
+    await initializeDateFormatting();
     print("Native called background task: $task"); 
     try {
       await HomeWidgetService.backgroundFetch();
@@ -77,12 +79,13 @@ void main() async {
        callbackDispatcher, 
        isInDebugMode: false // TODO: Set to false in production
     );
-    // Register periodic task (every 1 hour)
+    // Register periodic task (local Hive cache only — no network required)
     Workmanager().registerPeriodicTask(
-      "1", 
-      "widgetUpdateTask", 
+      "1",
+      "widgetUpdateTask",
       frequency: const Duration(minutes: 15),
-      constraints: Constraints(networkType: NetworkType.connected),
+      existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
+      constraints: Constraints(networkType: NetworkType.notRequired),
     );
 
     await NotificationService.initialize();
@@ -136,9 +139,10 @@ class _DitaAppState extends ConsumerState<DitaApp> {
       },
     );
 
-    // Initialize deep links after app is ready
+    // Initialize deep links and seed native home widget on cold launch
     WidgetsBinding.instance.addPostFrameCallback((_) {
       DeepLinkService.initDeepLinks(ref);
+      HomeWidgetService.backgroundFetch();
     });
   }
 
