@@ -264,8 +264,15 @@ class _ClassTimetableScreenState extends ConsumerState<ClassTimetableScreen> wit
                   color: Theme.of(context).cardColor,
                   onSelected: (value) {
                     if (value == 'sync') {
-                      Navigator.push(context, MaterialPageRoute(builder: (_) => const PortalImportScreen()))
-                          .then((_) => ref.refresh(timetableProvider));
+                      Navigator.push<bool>(
+                        context,
+                        MaterialPageRoute(builder: (_) => const PortalImportScreen()),
+                      ).then((synced) {
+                        // PortalImportScreen already updates state & reminders when it returns true
+                        if (synced != true && mounted) {
+                          ref.read(timetableProvider.notifier).refresh();
+                        }
+                      });
                     } else if (value == 'refresh') {
                       ref.read(timetableProvider.notifier).refresh();
                     } else if (value == 'clear') {
@@ -336,10 +343,14 @@ class _ClassTimetableScreenState extends ConsumerState<ClassTimetableScreen> wit
       message: "Sync your portal or add classes manually to get started.",
       actionLabel: "Sync Now",
       onActionPressed: () {
-        Navigator.push(
-          context, 
-          MaterialPageRoute(builder: (_) => const PortalImportScreen())
-        ).then((_) => ref.refresh(timetableProvider));
+        Navigator.push<bool>(
+          context,
+          MaterialPageRoute(builder: (_) => const PortalImportScreen()),
+        ).then((synced) {
+          if (synced != true && mounted) {
+            ref.read(timetableProvider.notifier).refresh();
+          }
+        });
       },
     );
   }

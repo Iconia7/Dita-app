@@ -9,7 +9,6 @@ import 'package:dita_app/providers/timetable_provider.dart';
 import 'package:dita_app/data/models/timetable_model.dart';
 import 'package:dita_app/data/repositories/timetable_repository.dart';
 import 'package:dita_app/providers/network_provider.dart';
-import '../services/notification.dart';
 import '../providers/ai_provider.dart';
 import 'ai_assistant_screen.dart';
 import 'package:dita_app/utils/dita_toast.dart';
@@ -125,16 +124,8 @@ class _ExamTimetableScreenState extends ConsumerState<ExamTimetableScreen> {
   }
 
   // ─────────────────────────────────────────────────────────────────────────
-  // STUDY PLAN & REMINDERS
+  // STUDY PLAN
   // ─────────────────────────────────────────────────────────────────────────
-
-  void _scheduleExamReminders(List<TimetableModel> exams) {
-    for (var exam in exams) {
-      if (exam.examDate == null) continue;
-      int notifId = (exam.code ?? exam.title).hashCode;
-      _scheduleSpecificExamAlarm(notifId, exam.code ?? exam.title, exam.venue ?? 'Unknown', exam.examDate!);
-    }
-  }
 
   void _createStudyPlan(List<TimetableModel> exams) {
     if (exams.isEmpty) return;
@@ -147,23 +138,6 @@ class _ExamTimetableScreenState extends ConsumerState<ExamTimetableScreen> {
 
     ref.read(chatProvider.notifier).sendMessage(prompt);
     Navigator.push(context, MaterialPageRoute(builder: (_) => const AiAssistantScreen()));
-  }
-
-  Future<void> _scheduleSpecificExamAlarm(int id, String code, String venue, DateTime examTime) async {
-    DateTime reminderTime = examTime.subtract(const Duration(minutes: 30));
-    if (reminderTime.isBefore(DateTime.now())) {
-      if (examTime.isAfter(DateTime.now())) {
-        reminderTime = DateTime.now().add(const Duration(seconds: 5));
-      } else {
-        return;
-      }
-    }
-
-    await NotificationService.scheduleTaskNotification(
-      id: id,
-      title: 'Exam: $code',
-      deadline: examTime,
-    );
   }
 
   // ─────────────────────────────────────────────────────────────────────────

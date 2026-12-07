@@ -44,10 +44,11 @@ class TimetableNotifier extends StateNotifier<AsyncValue<List<TimetableModel>>> 
         (failure) => state = AsyncValue.error(failure.message, StackTrace.current),
         (items) async {
           state = AsyncValue.data(items);
-          SchedulerService.scheduleTimetableNotifications(items);
+          await SchedulerService.scheduleClassNotifications(items);
 
-          // Get cached exams to ensure widget shows them if present
+          // Get cached exams to ensure widget and exam reminders stay in sync
           final exams = await _repository.localDataSource.getCachedExams();
+          await SchedulerService.scheduleExamNotifications(exams);
           HomeWidgetService.updateWidget(items, exams: exams);
         },
       );
@@ -92,7 +93,7 @@ class TimetableNotifier extends StateNotifier<AsyncValue<List<TimetableModel>>> 
     if (!saved) return false;
 
     state = AsyncValue.data(items);
-    SchedulerService.scheduleTimetableNotifications(items);
+    await SchedulerService.scheduleClassNotifications(items);
     final exams = await _repository.localDataSource.getCachedExams();
     HomeWidgetService.updateWidget(items, exams: exams);
     return true;
@@ -102,8 +103,9 @@ class TimetableNotifier extends StateNotifier<AsyncValue<List<TimetableModel>>> 
   Future<void> clearTimetable() async {
     await _repository.clearTimetable();
     state = const AsyncValue.data([]);
-    // Clear scheduled notifications and widget
-    SchedulerService.scheduleTimetableNotifications([]);
+    // Clear class & exam reminders without touching task reminders
+    await SchedulerService.scheduleClassNotifications(const []);
+    await SchedulerService.scheduleExamNotifications(const []);
     HomeWidgetService.updateWidget([], exams: []);
   }
 }
@@ -148,6 +150,7 @@ class ExamsNotifier extends StateNotifier<AsyncValue<List<TimetableModel>>> {
         },
         (items) async {
           state = AsyncValue.data(items);
+          await SchedulerService.scheduleExamNotifications(items);
 
           // Trigger widget update with both classes and newest exams
           final timetable = await _repository.localDataSource.getLastTimetable();
@@ -163,6 +166,7 @@ class ExamsNotifier extends StateNotifier<AsyncValue<List<TimetableModel>>> {
   Future<void> setSyncedExams(List<TimetableModel> exams) async {
     await _repository.cacheExams(exams);
     state = AsyncValue.data(exams);
+    await SchedulerService.scheduleExamNotifications(exams);
     final timetable = await _repository.localDataSource.getLastTimetable();
     HomeWidgetService.updateWidget(timetable, exams: exams);
   }

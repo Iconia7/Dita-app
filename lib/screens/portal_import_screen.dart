@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/models/user_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/timetable_provider.dart';
+import '../services/scheduler_service.dart';
 
 /// Native Daystar Student Portal sync screen backed by `POST /api/portal-sync/`.
 /// Syncs the student's class schedule locally (and pre-caches matched exams so
@@ -104,6 +105,7 @@ class _PortalImportScreenState extends ConsumerState<PortalImportScreen> {
           await ref.read(examsProvider.notifier).setSyncedExams(syncData.exams);
         } else {
           await ref.read(timetableRepositoryProvider).cacheExams(const []);
+          await SchedulerService.scheduleExamNotifications(const []);
           ref.invalidate(examsProvider);
         }
 
