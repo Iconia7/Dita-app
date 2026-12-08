@@ -54,31 +54,21 @@ class TimetableRepository {
     required this.networkInfo,
   });
 
-  /// Get timetable (all entries)
+  /// Get timetable entries stored locally from the student's portal sync.
+  /// Returns an empty list when the user hasn't synced yet so screens render
+  /// the empty state + "Sync Now" prompt instead of hitting the exams endpoint.
   Future<Either<Failure, List<TimetableModel>>> getTimetable() async {
-    // ALWAYS check local cache first (portal-synced data lives here)
     try {
       final localItems = await localDataSource.getLastTimetable();
       if (localItems.isNotEmpty) {
         AppLogger.success('Loaded ${localItems.length} items from cache');
-        return Either.right(localItems);
+      } else {
+        AppLogger.debug('No cached timetable found (not synced yet)');
       }
+      return Either.right(localItems);
     } catch (e) {
-      AppLogger.debug('No cached timetable found');
-    }
-
-    // If cache is empty AND we have internet, try backend
-    if (await networkInfo.isConnected) {
-      try {
-        final remoteItems = await remoteDataSource.getTimetable();
-        await localDataSource.cacheTimetable(remoteItems);
-        return Either.right(remoteItems);
-      } catch (e) {
-        AppLogger.error('Remote fetch failed', error: e);
-        return Either.left(ServerFailure('Failed to fetch timetable from server'));
-      }
-    } else {
-      return Either.left(NetworkFailure('No internet and no cached timetable'));
+      AppLogger.error('Error reading cached timetable', error: e);
+      return const Either.right([]);
     }
   }
 

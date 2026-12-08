@@ -47,10 +47,7 @@ class _ExamTimetableScreenState extends ConsumerState<ExamTimetableScreen> {
       if (ref.read(examsProvider) is AsyncLoading) {
         ref.read(timetableProvider).whenData((items) {
           final codes = _extractClassCodes(items);
-
-          if (codes.isNotEmpty) {
-            ref.read(examsProvider.notifier).fetchExams(codes);
-          }
+          ref.read(examsProvider.notifier).fetchExams(codes);
         });
       }
     });
@@ -171,8 +168,7 @@ class _ExamTimetableScreenState extends ConsumerState<ExamTimetableScreen> {
     ref.listen<AsyncValue<List<TimetableModel>>>(timetableProvider, (previous, next) {
       next.whenData((items) {
         final codes = _extractClassCodes(items);
-
-        if (codes.isNotEmpty) {
+        if (codes.isNotEmpty || _codeController.text.trim().isEmpty) {
           ref.read(examsProvider.notifier).fetchExams(codes);
         }
       });

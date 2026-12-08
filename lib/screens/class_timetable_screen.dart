@@ -321,7 +321,7 @@ class _ClassTimetableScreenState extends ConsumerState<ClassTimetableScreen> wit
         },
         body: timetableAsync.when(
           loading: () => const TimetableSkeleton(),
-          error: (err, stack) => Center(child: Text('Error: $err')),
+          error: (err, stack) => _buildEmptyState(),
           data: (allData) {
             // Filter only classes
             final classes = allData.where((item) => item.isClass).toList();
